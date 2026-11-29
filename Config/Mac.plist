@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+    <key>NSLocalNetworkUsageDescription</key><string>通过同一 Wi-Fi 接收 iPhone 的实时画面和声音。</string>
+    <key>NSBonjourServices</key><array><string>_phonecamera._tcp</string></array>
+    <key>NSHighResolutionCapable</key><true/>
+</dict></plist>

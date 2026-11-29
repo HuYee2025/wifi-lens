@@ -17,6 +17,13 @@ private struct MinimalCameraModeKey: FocusedValueKey {
     typealias Value = Binding<Bool>
 }
 
+private enum CameraAppearance: String, CaseIterable {
+    case silver, native
+
+    static let storageKey = "cameraAppearance"
+    var title: String { self == .silver ? "银白仪器" : "原生" }
+}
+
 private extension FocusedValues {
     var minimalCameraMode: Binding<Bool>? {
         get { self[MinimalCameraModeKey.self] }
@@ -26,6 +33,7 @@ private extension FocusedValues {
 
 private struct CameraPresentationCommands: Commands {
     @FocusedValue(\.minimalCameraMode) private var minimal
+    @AppStorage(CameraAppearance.storageKey) private var appearance = CameraAppearance.silver
 
     var body: some Commands {
         CommandMenu("界面") {
@@ -34,6 +42,17 @@ private struct CameraPresentationCommands: Commands {
             }
             .keyboardShortcut("m", modifiers: [.command, .shift])
             .disabled(minimal == nil)
+
+            Divider()
+            Menu("外观") {
+                Picker("外观", selection: $appearance) {
+                    ForEach(CameraAppearance.allCases, id: \.self) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.inline)
+            }
         }
     }
 }
@@ -191,10 +210,12 @@ private struct CameraWindow: View {
     @State private var model = CameraModel()
     @AppStorage("recordingFolderPath") private var recordingFolderPath = ""
     @AppStorage("showCompositionGrid") private var showCompositionGrid = false
+    @AppStorage(CameraAppearance.storageKey) private var appearance = CameraAppearance.silver
     @State private var minimal = false
     @State private var pointerOverPreview = false
 
     private var minimalLayout: MinimalWindowLayout { MinimalWindowLayout(portrait: model.mode.portrait) }
+    private var silver: Bool { !minimal && appearance == .silver }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -204,19 +225,21 @@ private struct CameraWindow: View {
         }
         .ignoresSafeArea(.container, edges: minimal ? .top : [])
         .frame(
-            minWidth: minimal ? nil : FullWindowLayout.minimumWidth,
+            minWidth: minimal ? nil : FullWindowLayout.minimumWidth(portrait: model.mode.portrait),
             minHeight: minimal ? nil : 300
         )
         .overlay(alignment: .bottomTrailing) {
             WindowResizeMode(layout: minimal ? minimalLayout : nil, portrait: model.mode.portrait)
-                .frame(width: minimal ? 18 : 0, height: minimal ? 18 : 0)
-                .allowsHitTesting(minimal)
+                .frame(width: minimal ? 18 : 12, height: minimal ? 18 : 12)
         }
         .background {
             if minimal { Color.black.ignoresSafeArea() }
         }
         .focusedSceneValue(\.minimalCameraMode, $minimal)
         .toolbar(minimal ? .hidden : .automatic, for: .windowToolbar)
+        .toolbarBackground(silver ? AnyShapeStyle(InstrumentSkin.face) : AnyShapeStyle(Material.bar), for: .windowToolbar)
+        .toolbarBackground(silver ? .visible : .automatic, for: .windowToolbar)
+        .preferredColorScheme(silver ? .light : nil)
         .toolbar {
             if let saved = model.saved {
                 if #available(macOS 26.0, *) {
@@ -234,7 +257,7 @@ private struct CameraWindow: View {
                     }
                     .buttonStyle(.plain)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(silver ? InstrumentSkin.muted : Color.secondary)
                     .help("在访达定位 \(saved.lastPathComponent)")
                 }
             }
@@ -247,41 +270,66 @@ private struct CameraWindow: View {
     private var statusBar: some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(model.ready ? Color.mint : Color.secondary)
+                .fill(connectionLight)
                 .frame(width: 6, height: 6)
                 .accessibilityHidden(true)
             Text(model.status)
                 .lineLimit(1)
                 .help(model.status)
-            if let start = model.recordingStart {
+            if silver {
+                RecordingElapsed(start: model.recordingStart, end: model.recordingEnd, compact: true)
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(InstrumentSkin.ink)
+                    .monospacedDigit()
+                    .padding(.horizontal, 7)
+                    .frame(height: 20)
+                    .background(InstrumentKeyFace.inset.bezel(corner: 3))
+                    .fixedSize()
+            } else if let start = model.recordingStart {
                 RecordingElapsed(start: start, end: model.recordingEnd)
                     .fixedSize()
             }
             Spacer(minLength: 4)
             if model.ready {
-                MicrophoneMeter(level: model.microphoneLevel, width: 82)
+                if silver {
+                    MicrophoneMeter(level: model.microphoneLevel, width: 84, instrument: true)
+                        .foregroundStyle(InstrumentSkin.muted)
+                        .padding(.horizontal, 6)
+                        .frame(height: 24)
+                        .background(InstrumentKeyFace.inset.bezel(corner: 3))
+                } else {
+                    MicrophoneMeter(level: model.microphoneLevel, width: 82)
+                }
             }
-            minimalButton.controlSize(.small)
+            if silver {
+                minimalButton.buttonStyle(InstrumentButtonStyle())
+            } else {
+                minimalButton.controlSize(.small)
+            }
         }
         .font(.callout.monospacedDigit())
-        .foregroundStyle(.secondary)
+        .foregroundStyle(silver ? InstrumentSkin.ink : Color.secondary)
         .padding(.horizontal, 16)
         .frame(height: FullWindowLayout.statusHeight)
+        .background { if silver { InstrumentPanel(seam: .bottom) } }
+    }
+
+    private var connectionLight: Color {
+        if silver {
+            if model.recording == .recording { return InstrumentSkin.red }
+            return model.ready ? InstrumentSkin.ink : InstrumentSkin.edge
+        }
+        return model.ready ? .mint : .secondary
     }
 
     private var preview: some View {
         ZStack {
-            Color(white: 0.09)
-            Preview(display: model.receiver.display, fill: minimal)
-                .overlay {
-                    if model.ready && showCompositionGrid && !minimal {
-                        CompositionGrid()
-                            .stroke(.white.opacity(0.48), lineWidth: 1)
-                            .aspectRatio(model.mode.portrait ? 9.0 / 16 : 16.0 / 9, contentMode: .fit)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                }
+            if minimal || !model.ready {
+                silver ? InstrumentSkin.preview : Color(white: 0.09)
+            } else {
+                silver ? InstrumentSkin.face : Color(nsColor: .windowBackgroundColor)
+            }
+            previewFrame
             if !model.ready {
                 VStack(spacing: 10) {
                     Image(systemName: "iphone.and.arrow.right")
@@ -298,7 +346,7 @@ private struct CameraWindow: View {
             }
             if let remaining = model.countdown {
                 Text("\(remaining)")
-                    .font(.system(size: 76, weight: .semibold, design: .rounded))
+                    .font(.system(size: 76, weight: .semibold, design: silver ? .monospaced : .rounded))
                     .monospacedDigit()
                     .foregroundStyle(.white)
                     .frame(width: 130, height: 130)
@@ -336,6 +384,31 @@ private struct CameraWindow: View {
         .onHover { pointerOverPreview = $0 }
     }
 
+    private var previewFrame: some View {
+        GeometryReader { geometry in
+            let aspect = CGSize(width: model.mode.width, height: model.mode.height)
+            let bounds = CGRect(origin: .zero, size: geometry.size)
+            let frame = minimal ? bounds : AVMakeRect(aspectRatio: aspect, insideRect: bounds)
+            Preview(display: model.receiver.display, fill: minimal)
+                .frame(width: frame.width, height: frame.height)
+                .overlay {
+                    if model.ready && showCompositionGrid && !minimal {
+                        CompositionGrid().stroke(.white.opacity(0.48), lineWidth: 1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .overlay {
+                    if silver {
+                        Rectangle().strokeBorder(InstrumentSkin.edge.opacity(0.60), lineWidth: 1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .position(x: frame.midX, y: frame.midY)
+        }
+    }
+
     private var minimalControls: some View {
         HStack {
             MicrophoneMeter(level: model.microphoneLevel)
@@ -369,17 +442,23 @@ private struct CameraWindow: View {
     }
 
     private var controls: some View {
-        @Bindable var model = model
-        return HStack(spacing: 6) {
-            Picker("摄像头", selection: $model.mode.camera) {
-                ForEach(CameraFacing.allCases, id: \.self) { Text($0.label).tag($0) }
-            }
-            .labelsHidden()
-            .fixedSize()
-            .disabled(model.recording != .idle)
-            .help("切换前置或后置摄像头")
+        ViewThatFits(in: .horizontal) {
+            controlRow(compact: false)
+            controlRow(compact: true)
+        }
+        .pickerStyle(.menu)
+        .controlSize(.small)
+        .padding(.horizontal, model.mode.portrait ? 12 : 16)
+        .frame(height: FullWindowLayout.controlsHeight)
+        .background { if silver { InstrumentPanel(seam: .top) } }
+    }
 
-            Menu {
+    private func controlRow(compact: Bool) -> some View {
+        @Bindable var model = model
+        return HStack(spacing: model.mode.portrait ? 4 : 6) {
+            cameraControl
+
+            controlMenu {
                 Picker("画面方向", selection: $model.orientationChoice) {
                     ForEach(OrientationChoice.allCases, id: \.self) { choice in
                         Text(choice.rawValue).tag(choice)
@@ -394,44 +473,112 @@ private struct CameraWindow: View {
             .accessibilityLabel("画面方向")
             .help(model.orientationChoice.rawValue)
 
-            Picker("分辨率", selection: $model.mode.resolution) {
-                ForEach(Resolution.allCases, id: \.self) { Text($0.label).tag($0) }
-            }
-            .labelsHidden()
-            .fixedSize()
-            .disabled(model.recording != .idle)
-            .help(model.source.isEmpty
-                ? "录制分辨率"
-                : "\(model.source)\n录像输出 \(model.mode.dimensions)")
+            resolutionControl
 
-            Toggle(isOn: $model.mode.mirrored) {
-                Image(systemName: "arrow.left.and.right")
+            if silver {
+                InstrumentSkin.edge.frame(width: 1, height: 16).accessibilityHidden(true)
             }
-            .toggleStyle(.button)
-            .accessibilityLabel("左右镜像")
-            .help("左右镜像")
-            .disabled(model.recording != .idle)
 
-            Toggle(isOn: $showCompositionGrid) {
-                Image(systemName: "grid")
+            if compact {
+                controlMenu(showsArrow: false) {
+                    Toggle("左右镜像", isOn: $model.mode.mirrored)
+                        .disabled(model.recording != .idle)
+                    Toggle("构图网格", isOn: $showCompositionGrid)
+                } label: {
+                    Label("取景辅助", systemImage: "slider.horizontal.3").labelStyle(.iconOnly)
+                }
+                .fixedSize()
+                .help("取景辅助")
+            } else {
+                controlToggle(Toggle(isOn: $model.mode.mirrored) {
+                    Image(systemName: "arrow.left.and.right")
+                })
+                .fixedSize()
+                .accessibilityLabel("左右镜像")
+                .help("左右镜像")
+                .disabled(model.recording != .idle)
+
+                controlToggle(Toggle(isOn: $showCompositionGrid) {
+                    Image(systemName: "grid")
+                })
+                .fixedSize()
+                .accessibilityLabel("构图网格")
+                .help("显示或隐藏九宫格")
             }
-            .toggleStyle(.button)
-            .accessibilityLabel("构图网格")
-            .help("显示或隐藏九宫格")
 
             Spacer(minLength: 6)
             folderMenu
             recordingButton
         }
-        .pickerStyle(.menu)
-        .controlSize(.small)
-        .padding(.horizontal, 16)
-        .frame(height: FullWindowLayout.controlsHeight)
+    }
+
+    private var cameraControl: some View {
+        @Bindable var model = model
+        let picker = Picker("摄像头", selection: $model.mode.camera) {
+            ForEach(CameraFacing.allCases, id: \.self) { Text($0.label).tag($0) }
+        }
+        return Group {
+            if silver {
+                controlMenu { picker.pickerStyle(.inline) } label: { Text(model.mode.camera.label) }
+                    .accessibilityLabel("摄像头")
+                    .accessibilityValue(model.mode.camera.label)
+            } else {
+                picker.labelsHidden()
+            }
+        }
+        .fixedSize()
+        .disabled(model.recording != .idle)
+        .help("切换前置或后置摄像头")
+    }
+
+    private var resolutionControl: some View {
+        @Bindable var model = model
+        let picker = Picker("分辨率", selection: $model.mode.resolution) {
+            ForEach(Resolution.allCases, id: \.self) { Text($0.label).monospaced().tag($0) }
+        }
+        return Group {
+            if silver {
+                controlMenu { picker.pickerStyle(.inline) } label: { Text(model.mode.resolution.label).monospaced() }
+                    .accessibilityLabel("分辨率")
+                    .accessibilityValue(model.mode.resolution.label)
+            } else {
+                picker.labelsHidden()
+            }
+        }
+        .fixedSize()
+        .disabled(model.recording != .idle)
+        .help(model.source.isEmpty
+              ? "录制分辨率"
+              : "\(model.source)\n录像输出 \(model.mode.dimensions)")
+    }
+
+    @ViewBuilder
+    private func controlMenu<Options: View, Title: View>(
+        showsArrow: Bool = true,
+        @ViewBuilder options: () -> Options,
+        @ViewBuilder label: () -> Title
+    ) -> some View {
+        if silver {
+            Menu(content: options, label: label)
+                .menuStyle(InstrumentMenuStyle(showsArrow: showsArrow))
+        } else {
+            Menu(content: options, label: label)
+                .menuIndicator(showsArrow ? .visible : .hidden)
+        }
+    }
+
+    @ViewBuilder
+    private func controlToggle<Title: View>(_ toggle: Toggle<Title>) -> some View {
+        if silver {
+            toggle.toggleStyle(InstrumentToggleStyle())
+        } else {
+            toggle.toggleStyle(.button)
+        }
     }
 
     private var folderMenu: some View {
         let folder = MovieRecorder.folder(for: recordingFolderPath)
-        return Menu {
+        return controlMenu(showsArrow: false) {
             Section {
                 Button("打开文件夹") { openFolder() }
                 Button("更改目录…") { chooseFolder() }
@@ -440,9 +587,8 @@ private struct CameraWindow: View {
                 Text((folder.path as NSString).abbreviatingWithTildeInPath)
             }
         } label: {
-            Image(systemName: "folder")
+            Label("保存目录", systemImage: "folder").labelStyle(.iconOnly)
         }
-        .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel("保存目录")
         .help(folder.path)
@@ -481,15 +627,21 @@ private struct CameraWindow: View {
     }
 
     private var recordingButton: some View {
-        Button {
+        let button = Button {
             model.toggleRecording(folderPath: recordingFolderPath)
         } label: {
             recordingButtonLabel
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(minimal ? .large : .regular)
+        return Group {
+            if silver {
+                button.buttonStyle(InstrumentButtonStyle(primary: true))
+            } else {
+                button.buttonStyle(.borderedProminent)
+                    .controlSize(minimal ? .large : .regular)
+                    .tint(model.recording == .idle ? .accentColor : .red)
+            }
+        }
         .fixedSize()
-        .tint(model.recording == .idle ? .accentColor : .red)
         .disabled(model.recording == .saving || (!model.ready && model.recording == .idle))
     }
 
@@ -504,17 +656,37 @@ private struct CameraWindow: View {
 }
 
 private enum FullWindowLayout {
-    static let minimumWidth: CGFloat = 440
     static let statusHeight: CGFloat = 30
     static let controlsHeight: CGFloat = 40
+    private static let shortToLong: CGFloat = 9.0 / 16
+    private static let minimumShortEdge: CGFloat = 400
 
-    static func size(portrait: Bool, screen: CGRect, titleHeight: CGFloat) -> CGSize {
-        let ratio: CGFloat = portrait ? 9.0 / 16 : 16.0 / 9
-        let chromeHeight = max(30, titleHeight) + statusHeight + controlsHeight
-        let previewHeight = max(190, screen.height - 32 - chromeHeight)
-        let previewWidth = min(screen.width * 0.87, previewHeight * ratio)
-        return CGSize(width: max(minimumWidth, previewWidth.rounded(.up)),
-                      height: (previewWidth / ratio + chromeHeight).rounded(.up))
+    static func minimumWidth(portrait: Bool) -> CGFloat {
+        portrait ? minimumShortEdge : (minimumShortEdge / shortToLong).rounded(.up)
+    }
+
+    static func previewRatio(portrait: Bool) -> CGFloat { portrait ? shortToLong : 1 / shortToLong }
+
+    static func chromeHeight(titleHeight: CGFloat) -> CGFloat {
+        max(0, titleHeight) + statusHeight + controlsHeight
+    }
+
+    static func shortEdge(of frame: CGSize, portrait: Bool, chrome: CGFloat) -> CGFloat {
+        let height = max(0, frame.height - chrome)
+        return portrait ? min(frame.width, height * shortToLong) : min(height, frame.width * shortToLong)
+    }
+
+    static func size(portrait: Bool, screen: CGRect, titleHeight: CGFloat, preferredShortEdge: CGFloat?) -> CGSize {
+        let chrome = chromeHeight(titleHeight: max(30, titleHeight))
+        let availableHeight = max(0, screen.height - chrome)
+        let defaultEdge = min(screen.width * 0.87, max(0, availableHeight - 32)) * shortToLong
+        let maximum = portrait
+            ? min(screen.width, availableHeight * shortToLong)
+            : min(screen.width * shortToLong, availableHeight)
+        let edge = max(minimumShortEdge, min(maximum, preferredShortEdge ?? defaultEdge)).rounded()
+        let width = (portrait ? edge : edge / shortToLong).rounded(.up)
+        let height = (portrait ? edge / shortToLong : edge) + chrome
+        return CGSize(width: width, height: min(screen.height, height.rounded(.up)))
     }
 }
 
@@ -546,18 +718,19 @@ private struct WindowResizeMode: NSViewRepresentable {
         view.updateWindow()
     }
 
-    final class Attachment: NSView {
+    final class Attachment: NSView, NSWindowDelegate {
         var layout: MinimalWindowLayout?
         var portrait = false
+        private weak var originalDelegate: (any NSWindowDelegate)?
         private var appliedLayout: MinimalWindowLayout?
         private var appliedPortrait: Bool?
-        private var standardWindow: (frame: CGRect, portrait: Bool, fullSizeContent: Bool, transparentTitlebar: Bool)?
+        private var standardWindow: (frame: CGRect, portrait: Bool, shortEdge: CGFloat,
+                                     fullSizeContent: Bool, transparentTitlebar: Bool)?
         private var dragStart: (frame: CGRect, pointer: CGPoint)?
 
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { layout != nil }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func resetCursorRects() {
-            guard layout != nil else { return }
             if #available(macOS 15.0, *) {
                 addCursorRect(bounds, cursor: .frameResize(position: .bottomRight, directions: .all))
             } else {
@@ -566,22 +739,25 @@ private struct WindowResizeMode: NSViewRepresentable {
         }
 
         override func mouseDown(with event: NSEvent) {
-            guard let window, layout != nil else { return }
+            guard let window, !window.styleMask.contains(.fullScreen) else { return }
             dragStart = (window.frame, window.convertPoint(toScreen: event.locationInWindow))
         }
 
         override func mouseDragged(with event: NSEvent) {
-            guard let window, let layout, let dragStart else { return }
+            guard let window, let dragStart else { return }
             let pointer = window.convertPoint(toScreen: event.locationInWindow)
+            let heightPerPoint = layout?.heightPerPoint ?? 1 / FullWindowLayout.previewRatio(portrait: portrait)
+            let chrome = layout == nil ? fullChromeHeight(in: window) : 0
             let deltaX = pointer.x - dragStart.pointer.x
-            let deltaY = (dragStart.pointer.y - pointer.y) / layout.heightPerPoint
+            let deltaY = (dragStart.pointer.y - pointer.y) / heightPerPoint
             let delta = abs(deltaX) >= abs(deltaY) ? deltaX : deltaY
             let available = window.screen?.visibleFrame
             let maxWidth = available.map {
-                min($0.maxX - dragStart.frame.minX, (dragStart.frame.maxY - $0.minY) / layout.heightPerPoint)
+                min($0.maxX - dragStart.frame.minX, (dragStart.frame.maxY - $0.minY - chrome) / heightPerPoint)
             } ?? .greatestFiniteMagnitude
-            let width = max(layout.minimum.width, min(maxWidth, dragStart.frame.width + delta))
-            let height = width * layout.heightPerPoint
+            let minimum = layout?.minimum.width ?? FullWindowLayout.minimumWidth(portrait: portrait)
+            let width = max(minimum, min(maxWidth, dragStart.frame.width + delta))
+            let height = min(available?.height ?? .greatestFiniteMagnitude, width * heightPerPoint + chrome)
             window.setFrame(CGRect(x: dragStart.frame.minX, y: dragStart.frame.maxY - height,
                                    width: width, height: height), display: true)
         }
@@ -593,16 +769,60 @@ private struct WindowResizeMode: NSViewRepresentable {
             updateWindow()
         }
 
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if let window, window !== newWindow, window.delegate === self {
+                window.delegate = originalDelegate
+                originalDelegate = nil
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        override func responds(to selector: Selector!) -> Bool {
+            super.responds(to: selector) || originalDelegate?.responds(to: selector) == true
+        }
+
+        override func forwardingTarget(for selector: Selector!) -> Any? {
+            if originalDelegate?.responds(to: selector) == true { return originalDelegate }
+            return super.forwardingTarget(for: selector)
+        }
+
+        func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+            let proposed = originalDelegate?.windowWillResize?(sender, to: frameSize) ?? frameSize
+            guard layout == nil, sender.inLiveResize, let visible = sender.screen?.visibleFrame else { return proposed }
+            let current = sender.frame.size
+            let ratio = FullWindowLayout.previewRatio(portrait: portrait)
+            let chrome = fullChromeHeight(in: sender)
+            let deltaX = abs(proposed.width - current.width)
+            let deltaY = abs(proposed.height - current.height) * ratio
+            let desiredWidth = deltaX >= deltaY ? proposed.width : (proposed.height - chrome) * ratio
+            let maximum = min(visible.width, (visible.height - chrome) * ratio)
+            let minimum = FullWindowLayout.minimumWidth(portrait: portrait)
+            let width = max(minimum, min(maximum, desiredWidth)).rounded()
+            return CGSize(width: width, height: min(visible.height, (width / ratio + chrome).rounded()))
+        }
+
+        private func fullChromeHeight(in window: NSWindow) -> CGFloat {
+            FullWindowLayout.chromeHeight(titleHeight: window.frame.height - window.contentLayoutRect.height)
+        }
+
         func updateWindow() {
             DispatchQueue.main.async { [weak self] in self?.applyLayout() }
         }
 
         private func applyLayout() {
-            guard let window, layout != appliedLayout || portrait != appliedPortrait else { return }
+            guard let window else { return }
+            if window.delegate !== self {
+                originalDelegate = window.delegate
+                window.delegate = self
+            }
+            guard layout != appliedLayout || portrait != appliedPortrait else { return }
             let visible = window.screen?.visibleFrame ?? window.frame
             if let layout {
                 if standardWindow == nil {
-                    standardWindow = (window.frame, appliedPortrait ?? portrait,
+                    let wasPortrait = appliedPortrait ?? portrait
+                    let shortEdge = FullWindowLayout.shortEdge(of: window.frame.size, portrait: wasPortrait,
+                                                               chrome: fullChromeHeight(in: window))
+                    standardWindow = (window.frame, wasPortrait, shortEdge,
                                       window.styleMask.contains(.fullSizeContentView), window.titlebarAppearsTransparent)
                 }
                 window.styleMask.insert(.fullSizeContentView)
@@ -624,7 +844,12 @@ private struct WindowResizeMode: NSViewRepresentable {
                     window.setFrame(previous.frame, display: true)
                 } else {
                     let titleHeight = window.frame.height - window.contentLayoutRect.height
-                    let frameSize = FullWindowLayout.size(portrait: portrait, screen: visible, titleHeight: titleHeight)
+                    let shortEdge = previous?.shortEdge ?? appliedPortrait.map { oldPortrait in
+                        FullWindowLayout.shortEdge(of: window.frame.size, portrait: oldPortrait,
+                                                   chrome: FullWindowLayout.chromeHeight(titleHeight: titleHeight))
+                    }
+                    let frameSize = FullWindowLayout.size(portrait: portrait, screen: visible,
+                                                          titleHeight: titleHeight, preferredShortEdge: shortEdge)
                     resize(window, to: frameSize, within: visible)
                 }
             }
@@ -643,6 +868,7 @@ private struct WindowResizeMode: NSViewRepresentable {
 private struct MicrophoneMeter: View {
     let level: Double
     var width: CGFloat = 108
+    var instrument = false
 
     var body: some View {
         HStack(spacing: 6) {
@@ -651,11 +877,11 @@ private struct MicrophoneMeter: View {
                 HStack(spacing: 2) {
                     ForEach(0..<18) { index in
                         let threshold = Double(index * 3 - 51)
-                        RoundedRectangle(cornerRadius: 1)
+                        RoundedRectangle(cornerRadius: instrument ? 0.5 : 1)
                             .fill(segmentColor(at: threshold).opacity(level >= threshold ? 1 : 0.18))
                     }
                 }
-                .frame(height: 11)
+                .frame(height: instrument ? 7 : 11)
                 HStack {
                     Text("−54")
                     Spacer()
@@ -665,7 +891,7 @@ private struct MicrophoneMeter: View {
                     Spacer()
                     Text("0")
                 }
-                .font(.system(size: 8).monospacedDigit())
+                .font(.system(size: 8, design: instrument ? .monospaced : .default).monospacedDigit())
             }
             .frame(width: width)
         }
@@ -676,6 +902,7 @@ private struct MicrophoneMeter: View {
     }
 
     private func segmentColor(at threshold: Double) -> Color {
+        if instrument { return threshold >= -3 ? InstrumentSkin.red : InstrumentSkin.ink }
         if threshold >= -3 { return .red }
         if threshold >= -12 { return .yellow }
         return .green

@@ -211,11 +211,16 @@ private struct CameraWindow: View {
     @AppStorage("recordingFolderPath") private var recordingFolderPath = ""
     @AppStorage("showCompositionGrid") private var showCompositionGrid = false
     @AppStorage(CameraAppearance.storageKey) private var appearance = CameraAppearance.silver
+    @State private var systemAppearance = NSApplication.shared.effectiveAppearance
     @State private var minimal = false
     @State private var pointerOverPreview = false
 
     private var minimalLayout: MinimalWindowLayout { MinimalWindowLayout(portrait: model.mode.portrait) }
     private var silver: Bool { !minimal && appearance == .silver }
+    private var colorScheme: ColorScheme {
+        if silver { return .light }
+        return systemAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -239,7 +244,8 @@ private struct CameraWindow: View {
         .toolbar(minimal ? .hidden : .automatic, for: .windowToolbar)
         .toolbarBackground(silver ? AnyShapeStyle(InstrumentSkin.face) : AnyShapeStyle(Material.bar), for: .windowToolbar)
         .toolbarBackground(silver ? .visible : .automatic, for: .windowToolbar)
-        .preferredColorScheme(silver ? .light : nil)
+        .environment(\.colorScheme, colorScheme)
+        .preferredColorScheme(colorScheme)
         .toolbar {
             if let saved = model.saved {
                 if #available(macOS 26.0, *) {
@@ -262,6 +268,7 @@ private struct CameraWindow: View {
                 }
             }
         }
+        .onReceive(NSApplication.shared.publisher(for: \.effectiveAppearance)) { systemAppearance = $0 }
         .task { model.start() }
         .onDisappear { model.cancelCountdown() }
         .onChange(of: model.mode) { _, _ in model.updateMode() }

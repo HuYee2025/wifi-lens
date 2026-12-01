@@ -9,6 +9,7 @@ enum ReceiverEvent {
     case source(String)
     case microphoneLevel(Double)
     case deviceOrientation(CameraOrientation)
+    case recordingCommand(RecordingCommand)
     case recordingStarted(ContinuousClock.Instant)
     case recordingStopped(ContinuousClock.Instant)
     case finished(Result<URL, Error>)
@@ -25,6 +26,7 @@ final class MacReceiver {
     private var configuration = Configuration(mode: CameraMode(), generation: 1)
     private var videoFormat: CMFormatDescription?
     private var canSendRecordingState = false
+    private var supportsRemoteRecording = false
     private var requestedDeviceOrientation = false
     private var audioFormat: (AudioFormat, CMFormatDescription)?
     private var gotVideo = false
@@ -66,6 +68,7 @@ final class MacReceiver {
         let wire = Wire(connection, queue: queue)
         self.wire = wire
         requestedDeviceOrientation = false
+        supportsRemoteRecording = false
         wire.onReady = { [weak self] in
             guard let self else { return }
             log.info("iPhone connected over Wi-Fi")
@@ -93,7 +96,9 @@ final class MacReceiver {
     private func publishConfiguration() {
         clearMedia()
         onEvent?(.status("正在准备 iPhone 相机…"))
-        wire?.send(.configure(configuration))
+        var outgoing = configuration
+        outgoing.supportsRemoteRecording = true
+        wire?.send(.configure(outgoing))
     }
 
     private func clearMedia() {
@@ -134,6 +139,7 @@ final class MacReceiver {
             }
             videoFormat = try format.description()
             canSendRecordingState = format.supportsRecordingState == true
+            supportsRemoteRecording = format.supportsRemoteRecording == true
             let source = "\(mode.camera.label)采集 \(format.sourceWidth) × \(format.sourceHeight)"
             log.info("\(source, privacy: .public), encoded \(mode.dimensions, privacy: .public)")
             onEvent?(.source(source))
@@ -143,6 +149,8 @@ final class MacReceiver {
             }
         case let .deviceOrientation(orientation):
             if requestedDeviceOrientation { onEvent?(.deviceOrientation(orientation)) }
+        case let .recordingCommand(command):
+            if supportsRemoteRecording { onEvent?(.recordingCommand(command)) }
         case let .audioFormat(id, spec) where id == generation:
             guard audioFormat == nil else { throw CameraError.invalidPacket }
             audioFormat = (spec, try spec.description())
@@ -174,10 +182,16 @@ final class MacReceiver {
             stopRecording()
             clearMedia()
             onEvent?(.status(reason))
-        case .configure, .keyframe, .recordingState, .requestOrientation:
+        case .configure, .keyframe, .recordingState, .recordingControl, .requestOrientation:
             throw CameraError.invalidPacket
         default:
             break
+        }
+    }
+
+    func sendRecordingControl(_ state: RecordingControlState, error: String?) {
+        queue.async { [self] in
+            if supportsRemoteRecording { wire?.send(.recordingControl(state, error)) }
         }
     }
 

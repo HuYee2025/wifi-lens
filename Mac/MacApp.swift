@@ -73,6 +73,8 @@ private enum OrientationChoice: String, CaseIterable {
 
 @Observable @MainActor
 private final class CameraModel {
+    static let recordingFolderKey = "recordingFolderPath"
+
     enum Recording {
         case idle, countingDown, starting, recording, saving
     }
@@ -91,7 +93,6 @@ private final class CameraModel {
     private var countdownTask: Task<Void, Never>?
     private(set) var recordingStart: ContinuousClock.Instant?
     private(set) var recordingEnd: ContinuousClock.Instant?
-    var saved: URL?
     var error: String?
     let receiver = MacReceiver()
 
@@ -109,26 +110,33 @@ private final class CameraModel {
         case let .preview(ready):
             self.ready = ready
             if !ready { cancelCountdown() }
+            publishRecordingControl()
         case let .microphoneLevel(level):
             microphoneLevel = level
         case let .deviceOrientation(orientation):
             deviceOrientation = orientation
             applyOrientation()
+        case let .recordingCommand(command):
+            handleRecordingCommand(command)
         case let .recordingStarted(time):
             recordingStart = time
             if recording == .starting { recording = .recording }
+            publishRecordingControl()
         case let .recordingStopped(time):
             recordingEnd = time
             recording = .saving
+            publishRecordingControl()
         case let .finished(result):
             recording = .idle
             applyOrientation()
             switch result {
-            case let .success(url): saved = url
+            case .success:
+                publishRecordingControl()
             case let .failure(error):
                 recordingStart = nil
                 recordingEnd = nil
                 self.error = error.localizedDescription
+                publishRecordingControl(error: self.error)
             }
         }
     }
@@ -154,20 +162,38 @@ private final class CameraModel {
         ready = false
         error = nil
         receiver.changeMode(mode)
+        publishRecordingControl()
     }
 
-    func toggleRecording(folderPath: String) {
-        switch recording {
-        case .idle:
-            if ready { beginCountdown(folderPath: folderPath) }
-        case .countingDown:
+    func toggleRecording() {
+        handleRecordingCommand(recording == .idle ? .start : .stop)
+    }
+
+    private func handleRecordingCommand(_ command: RecordingCommand) {
+        switch (command, recording) {
+        case (.start, .idle) where ready:
+            let folderPath = UserDefaults.standard.string(forKey: Self.recordingFolderKey) ?? ""
+            beginCountdown(folderPath: folderPath)
+        case (.stop, .countingDown):
             cancelCountdown()
-        case .starting, .recording:
+        case (.stop, .starting), (.stop, .recording):
             recording = .saving
             receiver.stop()
-        case .saving:
+        default:
             break
         }
+        publishRecordingControl()
+    }
+
+    private func publishRecordingControl(error: String? = nil) {
+        let state: RecordingControlState = switch recording {
+        case .idle: ready ? .ready : .preparing
+        case .countingDown: .countdown(countdown ?? 3)
+        case .starting: .starting
+        case .recording: .recording
+        case .saving: .saving
+        }
+        receiver.sendRecordingControl(state, error: error)
     }
 
     private func beginCountdown(folderPath: String) {
@@ -188,9 +214,11 @@ private final class CameraModel {
                     countdown = nil
                     countdownTask = nil
                     recording = .starting
+                    publishRecordingControl()
                     receiver.record(folderPath: folderPath)
                 } else {
                     countdown = 3 - second
+                    publishRecordingControl()
                 }
             }
         }
@@ -203,12 +231,13 @@ private final class CameraModel {
         countdown = nil
         recording = .idle
         applyOrientation()
+        publishRecordingControl()
     }
 }
 
 private struct CameraWindow: View {
     @State private var model = CameraModel()
-    @AppStorage("recordingFolderPath") private var recordingFolderPath = ""
+    @AppStorage(CameraModel.recordingFolderKey) private var recordingFolderPath = ""
     @AppStorage("showCompositionGrid") private var showCompositionGrid = false
     @AppStorage(CameraAppearance.storageKey) private var appearance = CameraAppearance.silver
     @State private var systemAppearance = NSApplication.shared.effectiveAppearance
@@ -246,28 +275,6 @@ private struct CameraWindow: View {
         .toolbarBackground(silver ? .visible : .automatic, for: .windowToolbar)
         .environment(\.colorScheme, colorScheme)
         .preferredColorScheme(colorScheme)
-        .toolbar {
-            if let saved = model.saved {
-                if #available(macOS 26.0, *) {
-                    ToolbarSpacer(.flexible)
-                }
-                ToolbarItem {
-                    Button {
-                        NSWorkspace.shared.activateFileViewerSelecting([saved])
-                    } label: {
-                        Label(saved.lastPathComponent, systemImage: "folder")
-                            .labelStyle(.titleAndIcon)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .frame(maxWidth: 230)
-                    }
-                    .buttonStyle(.plain)
-                    .font(.callout)
-                    .foregroundStyle(silver ? InstrumentSkin.muted : Color.secondary)
-                    .help("在访达定位 \(saved.lastPathComponent)")
-                }
-            }
-        }
         .onReceive(NSApplication.shared.publisher(for: \.effectiveAppearance)) { systemAppearance = $0 }
         .task { model.start() }
         .onDisappear { model.cancelCountdown() }
@@ -635,7 +642,7 @@ private struct CameraWindow: View {
 
     private var recordingButton: some View {
         let button = Button {
-            model.toggleRecording(folderPath: recordingFolderPath)
+            model.toggleRecording()
         } label: {
             recordingButtonLabel
         }

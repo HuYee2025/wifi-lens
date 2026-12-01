@@ -60,6 +60,15 @@ struct CameraMode: Codable, Equatable {
 struct Configuration: Codable {
     let mode: CameraMode
     let generation: Int
+    var supportsRemoteRecording: Bool? = nil
+}
+
+enum RecordingCommand: String, Codable {
+    case start, stop
+}
+
+enum RecordingControlState: Codable {
+    case preparing, ready, countdown(Int), starting, recording, saving
 }
 
 enum CameraError: LocalizedError {
@@ -78,6 +87,8 @@ enum Message: Codable {
     case configure(Configuration)
     case keyframe
     case recordingState(Bool)
+    case recordingCommand(RecordingCommand)
+    case recordingControl(RecordingControlState, String?)
     case requestOrientation
     case deviceOrientation(CameraOrientation)
     case videoFormat(Int, VideoFormat)

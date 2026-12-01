@@ -3,7 +3,7 @@ import VideoToolbox
 
 final class PhoneCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
     private let queue: DispatchQueue
-    private let session = AVCaptureSession()
+    let session = AVCaptureSession()
     private let video = AVCaptureVideoDataOutput()
     private let audio = AVCaptureAudioDataOutput()
     private let step = CMTime(value: 1, timescale: 30)

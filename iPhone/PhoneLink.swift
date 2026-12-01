@@ -9,9 +9,15 @@ final class PhoneModel {
     var status = "正在查找 Mac…"
     var connected = false
     private(set) var recording = false
+    private(set) var recordingControl: RecordingControlState?
+    private(set) var awaitingRecordingControl = false
+    var recordingError: String?
     var mode: CameraMode?
     var localNetworkDenied = false
     private let link = PhoneLink()
+    @ObservationIgnored private var recordingResponseTimeout: Task<Void, Never>?
+
+    var previewSession: AVCaptureSession { link.previewSession }
 
     init() {
         link.onHosts = { [weak self] hosts in
@@ -22,7 +28,11 @@ final class PhoneModel {
                 self?.status = status
                 self?.connected = connected
                 self?.mode = mode
-                if !connected { self?.recording = false }
+                if !connected {
+                    self?.recording = false
+                    self?.recordingControl = nil
+                    self?.finishRecordingRequest()
+                }
             }
         }
         link.onOrientationRequested = { [weak self] in
@@ -30,6 +40,13 @@ final class PhoneModel {
         }
         link.onRecording = { [weak self] active in
             Task { @MainActor in self?.recording = active }
+        }
+        link.onRecordingControl = { [weak self] control, error in
+            Task { @MainActor in
+                self?.recordingControl = control
+                self?.finishRecordingRequest()
+                if let error { self?.recordingError = error }
+            }
         }
         link.onNetworkPermission = { [weak self] denied in
             Task { @MainActor in
@@ -73,6 +90,32 @@ final class PhoneModel {
 
     func disconnect() { link.disconnect() }
 
+    var recordingAction: RecordingCommand? {
+        switch recordingControl {
+        case .ready: .start
+        case .countdown, .starting, .recording: .stop
+        case .preparing, .saving, nil: nil
+        }
+    }
+
+    func requestRecordingAction() {
+        guard connected, !awaitingRecordingControl, let recordingAction else { return }
+        awaitingRecordingControl = true
+        link.sendRecordingCommand(recordingAction)
+        recordingResponseTimeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(5)) }
+            catch { return }
+            self?.awaitingRecordingControl = false
+            self?.recordingError = "Mac 暂未响应。"
+        }
+    }
+
+    private func finishRecordingRequest() {
+        recordingResponseTimeout?.cancel()
+        recordingResponseTimeout = nil
+        awaitingRecordingControl = false
+    }
+
     func stop() {
         link.stop()
         hosts = []
@@ -89,15 +132,24 @@ private final class PhoneLink {
     var onStatus: ((String, Bool, CameraMode?) -> Void)?
     var onNetworkPermission: ((Bool) -> Void)?
     var onRecording: ((Bool) -> Void)?
+    var onRecordingControl: ((RecordingControlState?, String?) -> Void)?
     var onOrientationRequested: (() -> Void)?
 
-    private let queue = DispatchQueue(label: "art.huyee.phonecamera.capture")
-    private lazy var capture = PhoneCapture(queue: queue)
+    private let queue: DispatchQueue
+    private let capture: PhoneCapture
+    var previewSession: AVCaptureSession { capture.session }
     private var browser: NWBrowser?
     private var wire: Wire?
     private var latestGeneration = 0
+    private var supportsRemoteRecording = false
     private var reportsOrientation = false
     private var lastReportedOrientation: CameraOrientation?
+
+    init() {
+        let queue = DispatchQueue(label: "art.huyee.phonecamera.capture")
+        self.queue = queue
+        capture = PhoneCapture(queue: queue)
+    }
 
     func browse(restart: Bool = false) {
         queue.async { [self] in
@@ -134,12 +186,16 @@ private final class PhoneLink {
         queue.async { [self] in
             guard wire == nil else { return }
             latestGeneration = 0
+            supportsRemoteRecording = false
             reportsOrientation = false
             lastReportedOrientation = nil
             let wire = Wire(NWConnection(to: endpoint, using: Wire.wifi()), queue: queue)
             self.wire = wire
             capture.send = { [weak self, weak wire] message in
-                if case let .failure(_, reason) = message { self?.onStatus?(reason, true, nil) }
+                if case let .failure(_, reason) = message {
+                    self?.onStatus?(reason, true, nil)
+                    if self?.supportsRemoteRecording == true { self?.onRecordingControl?(.preparing, nil) }
+                }
                 wire?.send(message)
             }
             wire.onReady = { [weak self] in self?.onStatus?("已连接，等待 Mac 选择画面", true, nil) }
@@ -149,12 +205,16 @@ private final class PhoneLink {
                 case let .configure(config):
                     guard config.generation > latestGeneration else { return }
                     latestGeneration = config.generation
+                    supportsRemoteRecording = config.supportsRemoteRecording == true
+                    onRecordingControl?(supportsRemoteRecording ? .preparing : nil, nil)
                     onStatus?("\(config.mode.camera.label)相机与麦克风 · Wi-Fi", true, config.mode)
                     capture.configure(config)
                 case .keyframe:
                     capture.requestKeyframe()
                 case let .recordingState(active):
                     onRecording?(active)
+                case let .recordingControl(state, error):
+                    if supportsRemoteRecording { onRecordingControl?(state, error) }
                 case .requestOrientation:
                     reportsOrientation = true
                     onOrientationRequested?()
@@ -180,6 +240,12 @@ private final class PhoneLink {
             guard let wire, reportsOrientation, lastReportedOrientation != orientation else { return }
             lastReportedOrientation = orientation
             wire.send(.deviceOrientation(orientation))
+        }
+    }
+
+    func sendRecordingCommand(_ command: RecordingCommand) {
+        queue.async { [self] in
+            if supportsRemoteRecording { wire?.send(.recordingCommand(command)) }
         }
     }
 

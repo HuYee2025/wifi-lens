@@ -1,7 +1,7 @@
 import AVFoundation
 import SwiftUI
 
-struct TeleprompterView: View {
+struct TeleprompterView<RecordingButton: View>: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("teleprompter.script") private var script = ""
     @AppStorage("teleprompter.speed") private var speed = 180.0
@@ -12,41 +12,51 @@ struct TeleprompterView: View {
     @AppStorage("teleprompter.loop") private var loops = false
     @AppStorage("teleprompter.guide") private var showsGuide = false
     @AppStorage("teleprompter.portraitHeight") private var portraitHeight = 0.46
-    @AppStorage("teleprompter.landscapeHeight") private var landscapeHeight = 0.58
     @GestureState private var heightDrag: CGFloat?
     @State private var sheet: Sheet?
-    @State private var playing = false
+    @State private var playback = Playback.paused
     @State private var reset = 0
 
     @Binding var isFullScreen: Bool
-    let model: PhoneModel
-    let close: () -> Void
+    let recording: Bool
+    var preparingRecording = false
+    var uprightRotation: Angle = .zero
+    @ViewBuilder let recordingButton: () -> RecordingButton
 
     private enum Sheet: String, Identifiable {
         case script, settings
         var id: Self { self }
     }
 
+    private enum Playback {
+        case paused, waiting, playing
+
+        var buttonTitle: String {
+            switch self {
+            case .paused: "播放提词"
+            case .waiting: "取消播放"
+            case .playing: "暂停提词"
+            }
+        }
+    }
+
     private var characterCount: Int { script.count(where: { !$0.isWhitespace }) }
 
     var body: some View {
         GeometryReader { geometry in
-            let landscape = geometry.size.width > geometry.size.height
-            let preferredHeight = landscape ? $landscapeHeight : $portraitHeight
             let availableHeight = geometry.size.height
-            // Leave room for both 44-point control rows and their spacing.
-            let maximum = max(0, availableHeight - 108)
+            // Leave room for the 44-point control row and its spacing.
+            let maximum = max(0, availableHeight - 54)
             let limits = min(112, maximum)...maximum
-            let baseHeight = min(limits.upperBound, max(limits.lowerBound, availableHeight * CGFloat(preferredHeight.wrappedValue)))
+            let baseHeight = min(limits.upperBound, max(limits.lowerBound, availableHeight * CGFloat(portraitHeight)))
             let height = min(limits.upperBound, max(limits.lowerBound, baseHeight + (heightDrag ?? 0)))
             VStack(spacing: isFullScreen ? 0 : 10) {
-                if !isFullScreen { header }
                 reader
                     .frame(height: isFullScreen ? nil : height)
                     .frame(maxWidth: .infinity, maxHeight: isFullScreen ? .infinity : nil)
                 playbackBar(
                     resizeHandle: resizeHandle(height: baseHeight, availableHeight: availableHeight, limits: limits) {
-                        preferredHeight.wrappedValue = $0
+                        portraitHeight = $0
                     }
                 )
             }
@@ -56,18 +66,7 @@ struct TeleprompterView: View {
         }
         .coordinateSpace(name: "teleprompter")
         .background {
-            ZStack {
-                if isFullScreen {
-                    palette.background
-                } else {
-                    Color.black
-                }
-                if !isFullScreen, let mode = model.mode {
-                    TeleprompterCameraPreview(session: model.previewSession, mirrored: mode.mirrored)
-                        .accessibilityHidden(true)
-                }
-            }
-            .ignoresSafeArea()
+            if isFullScreen { palette.background.ignoresSafeArea() }
         }
         .sheet(item: $sheet) { sheet in
             switch sheet {
@@ -81,40 +80,31 @@ struct TeleprompterView: View {
                 )
             }
         }
-        .onChange(of: model.recording, initial: true) { _, recording in
+        .onChange(of: recording, initial: true) { _, recording in
             if recording { reset += 1 }
-            playing = recording && !script.isEmpty
+            playback = recording && !script.isEmpty ? .playing : .paused
+        }
+        .onChange(of: preparingRecording, initial: true) { _, preparing in
+            if preparing && !recording {
+                playback = .paused
+                reset += 1
+            }
         }
         .onChange(of: script) {
             reset += 1
-            playing = false
+            playback = .paused
         }
-        .alert("录制未完成", isPresented: Binding(
-            get: { model.recordingError != nil },
-            set: { if !$0 { model.recordingError = nil } }
-        )) {
-            Button("好", role: .cancel) { model.recordingError = nil }
-        } message: {
-            Text(model.recordingError ?? "")
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active && playback == .waiting { playback = .paused }
         }
-    }
-
-    private var header: some View {
-        ZStack {
-            Text("提词器")
-                .font(.headline)
-                .padding(.vertical, 7)
-                .padding(.horizontal, 14)
-                .background(.black.opacity(0.76), in: Capsule())
-                .accessibilityAddTraits(.isHeader)
-            HStack(spacing: 8) {
-                iconButton("返回", systemImage: "chevron.left", action: close)
-                Spacer()
-                iconButton("提词设置", systemImage: "slider.horizontal.3") { sheet = .settings }
-                iconButton("全屏提词", systemImage: "arrow.up.left.and.arrow.down.right") { isFullScreen = true }
-            }
+        .task(id: playback) {
+            guard playback == .waiting else { return }
+            do {
+                try await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled, playback == .waiting else { return }
+                playback = .playing
+            } catch {}
         }
-        .foregroundStyle(.white)
     }
 
     private var reader: some View {
@@ -130,21 +120,30 @@ struct TeleprompterView: View {
                 Button { sheet = .script } label: {
                     Label("添加台词", systemImage: "square.and.pencil")
                         .font(.headline)
+                        .rotationEffect(uprightRotation)
                         .padding(14)
                 }
                 .tint(palette.foreground)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                TeleprompterReader(
-                    script: script, font: font, color: palette.textColor, lineSpacing: lineSpacing,
-                    seconds: Double(characterCount) / speed * 60,
-                    playing: playing && sheet == nil && heightDrag == nil && scenePhase == .active, loops: loops,
-                    reset: reset, onPause: { playing = false }
-                )
-                .overlay(alignment: .top) {
-                    if showsGuide {
-                        readingGuide(top: TeleprompterReader.textTopInset + ceil(font.lineHeight) + min(lineSpacing / 2, 5))
+                GeometryReader { geometry in
+                    let size = geometry.size
+                    let sideways = uprightRotation != .zero
+                    TeleprompterReader(
+                        script: script, font: font, color: palette.textColor, lineSpacing: lineSpacing,
+                        seconds: Double(characterCount) / speed * 60,
+                        playing: playback == .playing && (!preparingRecording || recording)
+                            && sheet == nil && heightDrag == nil && scenePhase == .active,
+                        loops: loops, reset: reset, onPause: { playback = .paused }
+                    )
+                    .overlay(alignment: .top) {
+                        if showsGuide {
+                            readingGuide(top: TeleprompterReader.textTopInset + ceil(font.lineHeight) + min(lineSpacing / 2, 5))
+                        }
                     }
+                    .frame(width: sideways ? size.height : size.width, height: sideways ? size.width : size.height)
+                    .rotationEffect(uprightRotation)
+                    .position(x: size.width / 2, y: size.height / 2)
                 }
             }
         }
@@ -167,78 +166,39 @@ struct TeleprompterView: View {
     }
 
     private func playbackBar(resizeHandle: some View) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: isFullScreen ? 6 : 4) {
             iconButton("回到开头", systemImage: "backward.end") {
                 reset += 1
             }
             .disabled(script.isEmpty)
             iconButton("编辑台词", systemImage: "square.and.pencil") { sheet = .script }
             Button {
-                playing.toggle()
+                playback = playback == .paused ? .waiting : .paused
             } label: {
-                Label(playing ? "暂停提词" : "播放提词", systemImage: playing ? "pause.fill" : "play.fill")
+                Label(playback.buttonTitle, systemImage: playback == .paused ? "play.fill" : "pause.fill")
                     .labelStyle(.iconOnly)
-                    .frame(width: 48, height: 44)
-                    .background(.cyan, in: Capsule())
+                    .rotationEffect(uprightRotation)
+                    .frame(width: 44, height: 44)
+                    .background(.cyan, in: Circle())
                     .foregroundStyle(.black)
             }
             .buttonStyle(.plain)
-            .disabled(script.isEmpty)
+            .disabled(script.isEmpty || (preparingRecording && !recording))
             .opacity(script.isEmpty ? 0.42 : 1)
             if isFullScreen {
                 iconButton("提词设置", systemImage: "slider.horizontal.3") { sheet = .settings }
                 Spacer(minLength: 0)
-                if model.connected { recordingButton(compact: true) }
+                recordingButton()
                 iconButton("退出全屏", systemImage: "arrow.down.right.and.arrow.up.left") { isFullScreen = false }
             } else {
                 resizeHandle
                 Spacer(minLength: 0)
-                recordingButton(compact: false)
+                iconButton("提词设置", systemImage: "slider.horizontal.3") { sheet = .settings }
+                iconButton("全屏提词", systemImage: "arrow.up.left.and.arrow.down.right") { isFullScreen = true }
             }
         }
         .padding(.horizontal, isFullScreen ? 12 : 0)
         .foregroundStyle(.white)
-    }
-
-    private func recordingButton(compact: Bool) -> some View {
-        let (title, symbol) = recordingButtonLabel
-        let enabled = model.connected && model.recordingAction != nil && !model.awaitingRecordingControl
-        return Button(action: model.requestRecordingAction) {
-            Group {
-                if compact {
-                    if case let .countdown(seconds) = model.recordingControl {
-                        Text("\(seconds)").monospacedDigit()
-                    } else {
-                        Image(systemName: symbol)
-                    }
-                } else {
-                    Label(title, systemImage: symbol).padding(.horizontal, 10)
-                }
-            }
-            .font(.footnote.weight(.semibold))
-            .lineLimit(1)
-            .frame(minWidth: 44, minHeight: 44)
-            .foregroundStyle(enabled ? Color.white : Color.white.opacity(0.75))
-            .background(enabled ? Color(red: 0.77, green: 0.13, blue: 0.19) : Color.black.opacity(0.76), in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .accessibilityLabel(title)
-    }
-
-    private var recordingButtonLabel: (String, String) {
-        if model.awaitingRecordingControl { return ("正在请求…", "ellipsis") }
-        switch model.recordingControl {
-        case .ready: return ("录制", "record.circle")
-        case let .countdown(seconds): return ("取消 \(seconds)", "xmark")
-        case .starting, .recording: return ("停止录制", "stop.fill")
-        case .saving: return ("保存中…", "ellipsis")
-        case .preparing: return ("相机准备中", "video")
-        case nil:
-            if !model.connected { return ("未连接 Mac", "video") }
-            if model.mode != nil { return ("请更新 Mac", "arrow.down.circle") }
-            return ("连接中…", "ellipsis")
-        }
     }
 
     private func resizeHandle(
@@ -254,6 +214,7 @@ struct TeleprompterView: View {
         }
 
         return Image(systemName: "arrow.up.and.down")
+            .rotationEffect(uprightRotation)
             .frame(width: 44, height: 44)
             .background { Circle().fill(Color.black.opacity(0.76)) }
             .contentShape(Rectangle())
@@ -277,6 +238,7 @@ struct TeleprompterView: View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
                 .labelStyle(.iconOnly)
+                .rotationEffect(uprightRotation)
                 .frame(width: 44, height: 44)
                 .background(.black.opacity(0.76), in: Circle())
         }
@@ -389,13 +351,14 @@ private struct TeleprompterSettings: View {
     }
 }
 
-private struct TeleprompterCameraPreview: UIViewRepresentable {
+struct CameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
     let mirrored: Bool
+    var gravity: AVLayerVideoGravity = .resizeAspectFill
 
     func makeUIView(context: Context) -> PreviewView {
         let view = PreviewView()
-        view.previewLayer.videoGravity = .resizeAspectFill
+        view.previewLayer.videoGravity = gravity
         view.previewLayer.session = session
         view.didStartRunning = NotificationCenter.default.addObserver(
             forName: AVCaptureSession.didStartRunningNotification, object: session, queue: nil
@@ -431,21 +394,9 @@ private struct TeleprompterCameraPreview: UIViewRepresentable {
         }
 
         private func updateConnection() {
-            guard let scene = window?.windowScene, let connection = previewLayer.connection else { return }
-            let interfaceOrientation: UIInterfaceOrientation
-            if #available(iOS 26.0, *) { interfaceOrientation = scene.effectiveGeometry.interfaceOrientation }
-            else { interfaceOrientation = scene.interfaceOrientation }
-            guard let orientation = AVCaptureVideoOrientation(rawValue: interfaceOrientation.rawValue) else { return }
-
-            if #available(iOS 27.0, *) {
-                if let input = connection.inputPorts.first?.input as? AVCaptureDeviceInput {
-                    let coordinator = AVCaptureDevice.RotationCoordinator(device: input.device, previewLayer: previewLayer)
-                    let angle = coordinator.videoRotationAngleRelative(toDeviceOrientation: orientation)
-                    if connection.isVideoRotationAngleSupported(angle) { connection.videoRotationAngle = angle }
-                }
-            } else if connection.isVideoOrientationSupported {
-                connection.videoOrientation = orientation
-            }
+            guard let scene = window?.windowScene, let connection = previewLayer.connection,
+                  let input = connection.inputPorts.first?.input as? AVCaptureDeviceInput else { return }
+            connection.setCameraOrientation(scene.cameraOrientation, device: input.device, previewLayer: previewLayer)
             if connection.isVideoMirroringSupported {
                 connection.automaticallyAdjustsVideoMirroring = false
                 connection.isVideoMirrored = mirrored
@@ -455,11 +406,11 @@ private struct TeleprompterCameraPreview: UIViewRepresentable {
 }
 
 #Preview("空提词器") {
-    TeleprompterView(isFullScreen: .constant(false), model: PhoneModel(), close: {})
+    TeleprompterView(isFullScreen: .constant(false), recording: false) { EmptyView() }
         .preferredColorScheme(.dark)
 }
 
 #Preview("全屏提词器") {
-    TeleprompterView(isFullScreen: .constant(true), model: PhoneModel(), close: {})
+    TeleprompterView(isFullScreen: .constant(true), recording: false) { EmptyView() }
         .preferredColorScheme(.dark)
 }

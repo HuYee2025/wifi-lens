@@ -10,7 +10,7 @@
 		000000000000000000000004 /* PhoneApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneApp.swift; sourceTree = "<group>";};
 		000000000000000000000005 /* PhoneCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneCapture.swift; sourceTree = "<group>";};
 		000000000000000000000006 /* PhoneLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneLink.swift; sourceTree = "<group>";};
-		000000000000000000000007 /* iPhone */ = {isa = PBXGroup; children = (000000000000000000000004,000000000000000000000005,000000000000000000000006,000000000000000000000032,000000000000000000000034,); path = "iPhone"; sourceTree = "<group>";};
+		000000000000000000000007 /* iPhone */ = {isa = PBXGroup; children = (000000000000000000000004,000000000000000000000005,000000000000000000000006,000000000000000000000032,000000000000000000000034,000000000000000000000036,); path = "iPhone"; sourceTree = "<group>";};
 		000000000000000000000008 /* MacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacApp.swift; sourceTree = "<group>";};
 		000000000000000000000009 /* MacReceiver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacReceiver.swift; sourceTree = "<group>";};
 		00000000000000000000000A /* MovieRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MovieRecorder.swift; sourceTree = "<group>";};
@@ -24,7 +24,7 @@
 		000000000000000000000012 /* PhoneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000004;};
 		000000000000000000000013 /* PhoneCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000005;};
 		000000000000000000000014 /* PhoneLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000006;};
-		000000000000000000000015 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000010,000000000000000000000011,000000000000000000000012,000000000000000000000013,000000000000000000000014,000000000000000000000033,000000000000000000000035,); runOnlyForDeploymentPostprocessing = 0;};
+		000000000000000000000015 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000010,000000000000000000000011,000000000000000000000012,000000000000000000000013,000000000000000000000014,000000000000000000000033,000000000000000000000035,000000000000000000000037,); runOnlyForDeploymentPostprocessing = 0;};
 		000000000000000000000016 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {PRODUCT_NAME = "WiFi 镜头"; PRODUCT_BUNDLE_IDENTIFIER = art.huyee.PhoneCamera; INFOPLIST_FILE = Config/iPhone.plist; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_CFBundleDisplayName = "WiFi 镜头"; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; MARKETING_VERSION = 0.1.16; CURRENT_PROJECT_VERSION = 17; SWIFT_VERSION = 5.0; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; TARGETED_DEVICE_FAMILY = 1; DEVELOPMENT_TEAM = J6HBF8WN3N; CODE_SIGN_STYLE = Automatic; INFOPLIST_KEY_UILaunchScreen_Generation = YES; INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";}; name = Debug;};
 		000000000000000000000017 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {PRODUCT_NAME = "WiFi 镜头"; PRODUCT_BUNDLE_IDENTIFIER = art.huyee.PhoneCamera; INFOPLIST_FILE = Config/iPhone.plist; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_CFBundleDisplayName = "WiFi 镜头"; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; MARKETING_VERSION = 0.1.16; CURRENT_PROJECT_VERSION = 17; SWIFT_VERSION = 5.0; SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; TARGETED_DEVICE_FAMILY = 1; DEVELOPMENT_TEAM = J6HBF8WN3N; CODE_SIGN_STYLE = Automatic; INFOPLIST_KEY_UILaunchScreen_Generation = YES; INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";}; name = Release;};
 		000000000000000000000018 /* Configurations */ = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000016,000000000000000000000017,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
@@ -57,6 +57,8 @@
 		000000000000000000000033 /* TeleprompterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000032;};
 		000000000000000000000034 /* TeleprompterReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeleprompterReader.swift; sourceTree = "<group>";};
 		000000000000000000000035 /* TeleprompterReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000034;};
+		000000000000000000000036 /* LocalCamera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalCamera.swift; sourceTree = "<group>";};
+		000000000000000000000037 /* LocalCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000036;};
 	};
 	rootObject = 00000000000000000000002A /* Project */;
 }

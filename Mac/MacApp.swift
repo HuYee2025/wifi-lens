@@ -118,6 +118,12 @@ private final class CameraModel {
             applyOrientation()
         case let .recordingCommand(command):
             handleRecordingCommand(command)
+        case let .cameraSelection(facing):
+            if recording == .idle, ready, mode.camera != facing {
+                mode.camera = facing
+            } else {
+                publishRecordingControl()
+            }
         case let .recordingStarted(time):
             recordingStart = time
             if recording == .starting { recording = .recording }
@@ -239,6 +245,7 @@ private struct CameraWindow: View {
     @State private var model = CameraModel()
     @AppStorage(CameraModel.recordingFolderKey) private var recordingFolderPath = ""
     @AppStorage("showCompositionGrid") private var showCompositionGrid = false
+    @AppStorage("autoDarkenDuringRecording") private var powerSaving = true
     @AppStorage(CameraAppearance.storageKey) private var appearance = CameraAppearance.silver
     @State private var systemAppearance = NSApplication.shared.effectiveAppearance
     @State private var minimal = false
@@ -276,9 +283,13 @@ private struct CameraWindow: View {
         .environment(\.colorScheme, colorScheme)
         .preferredColorScheme(colorScheme)
         .onReceive(NSApplication.shared.publisher(for: \.effectiveAppearance)) { systemAppearance = $0 }
-        .task { model.start() }
+        .task {
+            model.receiver.setPowerSaving(powerSaving)
+            model.start()
+        }
         .onDisappear { model.cancelCountdown() }
         .onChange(of: model.mode) { _, _ in model.updateMode() }
+        .onChange(of: powerSaving) { _, enabled in model.receiver.setPowerSaving(enabled) }
     }
 
     private var statusBar: some View {
@@ -290,6 +301,12 @@ private struct CameraWindow: View {
             Text(model.status)
                 .lineLimit(1)
                 .help(model.status)
+            controlToggle(Toggle(isOn: $powerSaving) {
+                Label("iPhone 省电息屏", systemImage: powerSaving ? "moon.fill" : "moon")
+                    .labelStyle(.iconOnly)
+            })
+            .controlSize(.small)
+            .help("录制 1 分钟后省电息屏")
             if silver {
                 RecordingElapsed(start: model.recordingStart, end: model.recordingEnd, compact: true)
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))

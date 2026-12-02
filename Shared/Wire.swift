@@ -61,6 +61,8 @@ struct Configuration: Codable {
     let mode: CameraMode
     let generation: Int
     var supportsRemoteRecording: Bool? = nil
+    var supportsCameraSelection: Bool? = nil
+    var powerSaving: Bool? = nil
 }
 
 enum RecordingCommand: String, Codable {
@@ -89,6 +91,8 @@ enum Message: Codable {
     case recordingState(Bool)
     case recordingCommand(RecordingCommand)
     case recordingControl(RecordingControlState, String?)
+    case cameraSelection(CameraFacing)
+    case powerSaving(Bool)
     case requestOrientation
     case deviceOrientation(CameraOrientation)
     case videoFormat(Int, VideoFormat)

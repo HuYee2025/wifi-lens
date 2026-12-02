@@ -101,6 +101,7 @@ struct VideoFormat: Codable {
     let supportsRecordingState: Bool?
     let supportsDeviceOrientation: Bool?
     let supportsRemoteRecording: Bool?
+    let supportsPowerSavingControl: Bool?
 
     init(_ format: CMFormatDescription, sourceWidth: Int, sourceHeight: Int, mode: CameraMode) throws {
         let dimensions = CMVideoFormatDescriptionGetDimensions(format)
@@ -113,6 +114,7 @@ struct VideoFormat: Codable {
         supportsRecordingState = true
         supportsDeviceOrientation = true
         supportsRemoteRecording = true
+        supportsPowerSavingControl = true
         var count = 0
         var nalLength: Int32 = 0
         guard CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
